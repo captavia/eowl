@@ -5,7 +5,6 @@
 ## Features
 
 - **Zero-dependency core (`github.com/captavia/eowl`)**: Standard library only; delegates binding and JSON serialization directly to each framework's native implementation, preserving native struct tags (`uri`/`form`/`binding` in Gin, `param`/`query` in Echo, `path`/`query` in Hertz).
-- **OTel-style adapters**: `eowlhttp`, `eowlgin`, `eowlecho`, and `eowlhertz` never collide with framework package names (`http`, `gin`, `echo`, `hertz`), requiring zero import aliases.
 - **Fail-fast startup checks**: Route registration (`Wrap1`–`Wrap5`) validates extractor misuse (e.g. pointer `JSON[*Req]`, unconfigured/mismatched `State[T]`) at startup with zero per-request reflection overhead.
 - **Extensible**: Plug in custom request extractors (`eowl.Extractor`), declarative auth (`WithAuthFunc`), shared state (`WithState`), or unified `{code, msg, data}` response envelopes (`WithResponder`).
 
@@ -153,3 +152,5 @@ r.GET("/me", eowlgin.Wrap2(eng, func(
 - [example/gin](example/gin/main.go) (`Gin` + `eowlgin`)
 - [example/echo](example/echo/main.go) (`Echo` + `eowlecho`)
 - [example/hertz](example/hertz/main.go) (`Hertz` + `eowlhertz`)
+- [example/request-meta](example/request-meta/main.go) (custom extractor reading native `*http.Request` via `Unwrap`)
+- [example/singleton-client](example/singleton-client/main.go) (custom extractor injecting a singleton dependency via `WithState`)
