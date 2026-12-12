@@ -12,6 +12,8 @@ go.work.sum
 coverage.*
 
 # Compiled example binaries
+example/request-meta/request-meta
+example/singleton-client/singleton-client
 example/stdhttp/stdhttp
 example/gin/gin
 example/echo/echo

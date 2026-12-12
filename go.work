@@ -8,5 +8,7 @@ use (
 	./example/echo
 	./example/gin
 	./example/hertz
+	./example/request-meta
+	./example/singleton-client
 	./example/stdhttp
 )
