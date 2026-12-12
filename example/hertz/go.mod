@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/captavia/eowl v0.0.0
-	github.com/captavia/eowl/eowlhertz v0.0.0
+	github.com/captavia/eowl/adapter/eowlhertz v0.0.0
 	github.com/cloudwego/hertz v0.10.6
 )
 
@@ -28,5 +28,5 @@ require (
 
 replace (
 	github.com/captavia/eowl => ../..
-	github.com/captavia/eowl/eowlhertz => ../../eowlhertz
+	github.com/captavia/eowl/adapter/eowlhertz => ../../adapter/eowlhertz
 )

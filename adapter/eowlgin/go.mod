@@ -1,4 +1,4 @@
-module github.com/captavia/eowl/eowlgin
+module github.com/captavia/eowl/adapter/eowlgin
 
 go 1.25.0
 
@@ -39,4 +39,4 @@ require (
 	google.golang.org/protobuf v1.36.10 // indirect
 )
 
-replace github.com/captavia/eowl => ..
+replace github.com/captavia/eowl => ../..

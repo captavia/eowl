@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/captavia/eowl"
-	"github.com/captavia/eowl/eowlhttp"
+	"github.com/captavia/eowl/adapter/eowlhttp"
 )
 
 type Claims struct {

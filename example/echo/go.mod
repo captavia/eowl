@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/captavia/eowl v0.0.0
-	github.com/captavia/eowl/eowlecho v0.0.0
+	github.com/captavia/eowl/adapter/eowlecho v0.0.0
 	github.com/labstack/echo/v4 v4.13.4
 )
 
@@ -22,5 +22,5 @@ require (
 
 replace (
 	github.com/captavia/eowl => ../..
-	github.com/captavia/eowl/eowlecho => ../../eowlecho
+	github.com/captavia/eowl/adapter/eowlecho => ../../adapter/eowlecho
 )

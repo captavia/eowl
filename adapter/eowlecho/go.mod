@@ -1,4 +1,4 @@
-module github.com/captavia/eowl/eowlecho
+module github.com/captavia/eowl/adapter/eowlecho
 
 go 1.25.0
 
@@ -19,4 +19,4 @@ require (
 	golang.org/x/text v0.25.0 // indirect
 )
 
-replace github.com/captavia/eowl => ..
+replace github.com/captavia/eowl => ../..

@@ -10,7 +10,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 
 	"github.com/captavia/eowl"
-	"github.com/captavia/eowl/eowlhertz"
+	"github.com/captavia/eowl/adapter/eowlhertz"
 )
 
 type Claims struct {

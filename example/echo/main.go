@@ -9,7 +9,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/captavia/eowl"
-	"github.com/captavia/eowl/eowlecho"
+	"github.com/captavia/eowl/adapter/eowlecho"
 )
 
 type Claims struct {

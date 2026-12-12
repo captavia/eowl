@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/captavia/eowl v0.0.0
-	github.com/captavia/eowl/eowlgin v0.0.0
+	github.com/captavia/eowl/adapter/eowlgin v0.0.0
 	github.com/gin-gonic/gin v1.12.0
 )
 
@@ -42,5 +42,5 @@ require (
 
 replace (
 	github.com/captavia/eowl => ../..
-	github.com/captavia/eowl/eowlgin => ../../eowlgin
+	github.com/captavia/eowl/adapter/eowlgin => ../../adapter/eowlgin
 )

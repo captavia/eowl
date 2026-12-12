@@ -1,4 +1,4 @@
-module github.com/captavia/eowl/eowlhertz
+module github.com/captavia/eowl/adapter/eowlhertz
 
 go 1.25.0
 
@@ -25,4 +25,4 @@ require (
 	google.golang.org/protobuf v1.34.1 // indirect
 )
 
-replace github.com/captavia/eowl => ..
+replace github.com/captavia/eowl => ../..

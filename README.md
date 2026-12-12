@@ -16,9 +16,9 @@
 go get github.com/captavia/eowl
 
 # Framework adapters (isolated modules, pick what you use)
-go get github.com/captavia/eowl/eowlgin
-go get github.com/captavia/eowl/eowlecho
-go get github.com/captavia/eowl/eowlhertz
+go get github.com/captavia/eowl/adapter/eowlgin
+go get github.com/captavia/eowl/adapter/eowlecho
+go get github.com/captavia/eowl/adapter/eowlhertz
 ```
 
 ## Quick Start (Gin)
@@ -31,7 +31,7 @@ import (
 	"net/http"
 
 	"github.com/captavia/eowl"
-	"github.com/captavia/eowl/eowlgin"
+	"github.com/captavia/eowl/adapter/eowlgin"
 	"github.com/gin-gonic/gin"
 )
 

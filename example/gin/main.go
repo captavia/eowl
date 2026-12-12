@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/captavia/eowl"
-	"github.com/captavia/eowl/eowlgin"
+	"github.com/captavia/eowl/adapter/eowlgin"
 )
 
 type Claims struct {
