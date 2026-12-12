@@ -1,0 +1,23 @@
+# Local Go workspace checksum file
+go.work.sum
+
+# Go test and build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+
+# Compiled example binaries
+example/stdhttp/stdhttp
+example/gin/gin
+example/echo/echo
+example/hertz/hertz
+
+# OS / editor files
+.DS_Store
+.idea/
+.vscode/

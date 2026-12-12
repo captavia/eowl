@@ -1,0 +1,12 @@
+go 1.25.0
+
+use (
+	.
+	./eowlecho
+	./eowlgin
+	./eowlhertz
+	./example/echo
+	./example/gin
+	./example/hertz
+	./example/stdhttp
+)
