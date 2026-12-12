@@ -41,9 +41,7 @@ type SearchQuery struct {
 }
 
 func (q *SearchQuery) Default() {
-	if q.Page == 0 {
-		q.Page = 1
-	}
+	q.Page = 1
 }
 
 type TraceHeader struct {
@@ -56,9 +54,7 @@ type CreateItemJSON struct {
 }
 
 func (j *CreateItemJSON) Default() {
-	if j.Count == 0 {
-		j.Count = 5
-	}
+	j.Count = 5
 }
 
 func (j *CreateItemJSON) Validate() error {

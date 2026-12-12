@@ -22,9 +22,7 @@ type CreateUserReq struct {
 }
 
 func (r *CreateUserReq) Default() {
-	if r.Role == "" {
-		r.Role = "member"
-	}
+	r.Role = "member"
 }
 
 func (r *CreateUserReq) Validate() error {
