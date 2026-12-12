@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -51,19 +53,44 @@ func TestRun0Through5(t *testing.T) {
 		}
 	})
 
-	t.Run("Run2 extraction abort stops subsequent", func(t *testing.T) {
-		ctx := newMockCtx()
-		ctx.bindJSONFn = func(dst any) error { return errors.New("bad json") }
-		called := false
-		_ = Run2(eng, ctx, ctx, func(c *mockCtx, p *Path[P], j *JSON[J]) (string, error) {
-			called = true
+	t.Run("Run2 left-to-right extraction short-circuits subsequent extractors and handler", func(t *testing.T) {
+		// 1) Auth failure in slot 1 must not trigger BindJSON in slot 2 or handler.
+		ctxAuthFail := newMockCtx()
+		jsonCalled := false
+		ctxAuthFail.bindJSONFn = func(dst any) error {
+			jsonCalled = true
+			return nil
+		}
+		handlerCalled := false
+		_ = Run2(eng, ctxAuthFail, ctxAuthFail, func(c *mockCtx, a *Auth[A], j *JSON[J]) (string, error) {
+			handlerCalled = true
 			return "", nil
 		})
-		if called {
-			t.Fatal("handler should not be called on extraction failure")
+		if jsonCalled || handlerCalled {
+			t.Fatalf("expected short-circuit on Auth failure, jsonCalled=%v handlerCalled=%v", jsonCalled, handlerCalled)
 		}
-		if !ctx.aborted || ctx.respStatus != http.StatusBadRequest {
-			t.Fatalf("expected aborted 400, got aborted=%v status=%d", ctx.aborted, ctx.respStatus)
+		if !ctxAuthFail.aborted || ctxAuthFail.respStatus != http.StatusUnauthorized {
+			t.Fatalf("expected aborted 401, got aborted=%v status=%d", ctxAuthFail.aborted, ctxAuthFail.respStatus)
+		}
+
+		// 2) Path bind failure in slot 1 must not trigger AuthFunc in slot 2 or handler.
+		authCalled := false
+		engWithAuth := New(WithAuthFunc(func(ctx Context) (any, error) {
+			authCalled = true
+			return A{User: "admin"}, nil
+		}))
+		ctxPathFail := newMockCtx()
+		ctxPathFail.bindPathFn = func(dst any) error { return errors.New("bad path") }
+		handlerCalled = false
+		_ = Run2(engWithAuth, ctxPathFail, ctxPathFail, func(c *mockCtx, p *Path[P], a *Auth[A]) (string, error) {
+			handlerCalled = true
+			return "", nil
+		})
+		if authCalled || handlerCalled {
+			t.Fatalf("expected short-circuit on Path failure, authCalled=%v handlerCalled=%v", authCalled, handlerCalled)
+		}
+		if !ctxPathFail.aborted || ctxPathFail.respStatus != http.StatusBadRequest {
+			t.Fatalf("expected aborted 400, got aborted=%v status=%d", ctxPathFail.aborted, ctxPathFail.respStatus)
 		}
 	})
 }
@@ -101,6 +128,16 @@ func TestCustomResponseAndWrappedError(t *testing.T) {
 		}
 	})
 
+	t.Run("Raw response", func(t *testing.T) {
+		ctx := newMockCtx()
+		_ = Run0(eng, ctx, ctx, func(c *mockCtx) (*RawResponse, error) {
+			return Raw(http.StatusCreated, "application/octet-stream", []byte{0x01, 0x02}), nil
+		})
+		if ctx.respStatus != http.StatusCreated || ctx.respContentType != "application/octet-stream" || string(ctx.respBody) != "\x01\x02" {
+			t.Fatalf("unexpected raw resp: %d %q %v", ctx.respStatus, ctx.respContentType, ctx.respBody)
+		}
+	})
+
 	t.Run("StatusCoder error", func(t *testing.T) {
 		ctx := newMockCtx()
 		_ = Run0(eng, ctx, ctx, func(c *mockCtx) (string, error) {
@@ -108,6 +145,26 @@ func TestCustomResponseAndWrappedError(t *testing.T) {
 		})
 		if ctx.respStatus != http.StatusConflict || !ctx.aborted {
 			t.Fatalf("expected aborted 409, got aborted=%v status=%d", ctx.aborted, ctx.respStatus)
+		}
+	})
+
+	t.Run("CustomResponse write failure falls back to RespondError", func(t *testing.T) {
+		ctxDirect := newMockCtx()
+		ctxDirect.htmlErr = errors.New("template broken")
+		_ = Run0(eng, ctxDirect, ctxDirect, func(c *mockCtx) (*HTMLResponse, error) {
+			return HTMLTemplate("broken.html", nil), nil
+		})
+		if !ctxDirect.aborted || ctxDirect.respStatus != http.StatusInternalServerError {
+			t.Fatalf("direct CustomResponse failure: expected aborted 500, got aborted=%v status=%d", ctxDirect.aborted, ctxDirect.respStatus)
+		}
+
+		ctxWrapped := newMockCtx()
+		ctxWrapped.htmlErr = errors.New("template broken")
+		_ = Run0(eng, ctxWrapped, ctxWrapped, func(c *mockCtx) (string, error) {
+			return "", fmt.Errorf("wrap: %w", HTMLTemplate("broken.html", nil))
+		})
+		if !ctxWrapped.aborted || ctxWrapped.respStatus != http.StatusInternalServerError {
+			t.Fatalf("wrapped CustomResponse failure: expected aborted 500, got aborted=%v status=%d", ctxWrapped.aborted, ctxWrapped.respStatus)
 		}
 	})
 }
@@ -169,4 +226,101 @@ func (c *customEnvelopeResponder) RespondOK(ctx Context, data any) error {
 
 func (c *customEnvelopeResponder) RespondError(ctx Context, err error) error {
 	return (&DefaultResponder{}).RespondError(ctx, err)
+}
+
+func TestEngineConcurrentIsolation(t *testing.T) {
+	type P struct{ ID string }
+	type J struct {
+		Name string `json:"name"`
+	}
+	type A struct{ User string }
+
+	eng := New(
+		WithState(&testSampleState{V: 7}),
+		WithAuthFunc(func(ctx Context) (any, error) {
+			auth := ctx.Header("Authorization")
+			if !strings.HasPrefix(auth, "Bearer ") || len(auth) <= len("Bearer ") {
+				return nil, ErrUnauthorized
+			}
+			return A{User: strings.TrimPrefix(auth, "Bearer ")}, nil
+		}),
+	)
+
+	const workers = 32
+	const iters = 30
+
+	var wg sync.WaitGroup
+	errCh := make(chan string, workers*iters)
+
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func(gid int) {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				ctx := newMockCtx()
+				wantID := fmt.Sprintf("p-%d-%d", gid, i)
+				wantUser := fmt.Sprintf("u-%d-%d", gid, i)
+				wantName := fmt.Sprintf("n-%d-%d", gid, i)
+
+				ctx.bindPathFn = func(dst any) error {
+					dst.(*P).ID = wantID
+					return nil
+				}
+
+				switch i % 5 {
+				case 0:
+					// Missing auth -> 401
+					ctx.bindJSONFn = func(dst any) error {
+						return json.Unmarshal([]byte(fmt.Sprintf(`{"name":%q}`, wantName)), dst)
+					}
+				case 1:
+					// Invalid JSON -> 400
+					ctx.headers["Authorization"] = "Bearer " + wantUser
+					ctx.bindJSONFn = func(dst any) error {
+						return json.Unmarshal([]byte(`{bad`), dst)
+					}
+				default:
+					ctx.headers["Authorization"] = "Bearer " + wantUser
+					ctx.bindJSONFn = func(dst any) error {
+						return json.Unmarshal([]byte(fmt.Sprintf(`{"name":%q}`, wantName)), dst)
+					}
+				}
+
+				_ = Run4(eng, ctx, ctx, func(_ *mockCtx, p *Path[P], j *JSON[J], a *Auth[A], st *State[*testSampleState]) (string, error) {
+					return fmt.Sprintf("%s:%s:%s:%d", p.Data.ID, j.Data.Name, a.Data.User, st.Data.V), nil
+				})
+
+				switch i % 5 {
+				case 0:
+					if !ctx.aborted || ctx.respStatus != http.StatusUnauthorized {
+						errCh <- fmt.Sprintf("g=%d i=%d: expected 401 aborted, got status=%d aborted=%v", gid, i, ctx.respStatus, ctx.aborted)
+					}
+				case 1:
+					if !ctx.aborted || ctx.respStatus != http.StatusBadRequest {
+						errCh <- fmt.Sprintf("g=%d i=%d: expected 400 aborted, got status=%d aborted=%v", gid, i, ctx.respStatus, ctx.aborted)
+					}
+				default:
+					if ctx.respStatus != http.StatusOK {
+						errCh <- fmt.Sprintf("g=%d i=%d: expected 200, got %d", gid, i, ctx.respStatus)
+						continue
+					}
+					var got string
+					if err := json.Unmarshal(ctx.respBody, &got); err != nil {
+						errCh <- fmt.Sprintf("g=%d i=%d: decode failed: %v", gid, i, err)
+						continue
+					}
+					want := fmt.Sprintf("%s:%s:%s:7", wantID, wantName, wantUser)
+					if got != want {
+						errCh <- fmt.Sprintf("g=%d i=%d: cross-talk got %q want %q", gid, i, got, want)
+					}
+				}
+			}
+		}(g)
+	}
+
+	wg.Wait()
+	close(errCh)
+	for msg := range errCh {
+		t.Fatal(msg)
+	}
 }

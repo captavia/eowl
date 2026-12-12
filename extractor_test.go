@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -774,6 +775,110 @@ func TestStateExtractor(t *testing.T) {
 		}
 		if out["id"] != "item-1" || out["v"] != float64(11) {
 			t.Fatalf("unexpected Run2 response: %v", out)
+		}
+	})
+}
+
+type zeroOverrideReq struct {
+	Count   int    `json:"count"`
+	Enabled bool   `json:"enabled"`
+	Role    string `json:"role"`
+}
+
+func (r *zeroOverrideReq) Default() {
+	r.Count = 10
+	r.Enabled = true
+	r.Role = "member"
+}
+
+func TestDefaulterExplicitZeroValuePreserved(t *testing.T) {
+	ctx := newMockCtx()
+	ctx.bindJSONFn = func(dst any) error {
+		return json.Unmarshal([]byte(`{"count":0,"enabled":false,"role":""}`), dst)
+	}
+
+	var req JSON[zeroOverrideReq]
+	if err := req.Extract(ctx, Default()); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if req.Data.Count != 0 || req.Data.Enabled != false || req.Data.Role != "" {
+		t.Fatalf("expected explicit zero values to override defaults, got %+v", req.Data)
+	}
+}
+
+type requiredNameOptReq struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+func (r *requiredNameOptReq) Default() {
+	r.Role = "guest"
+}
+
+func (r *requiredNameOptReq) Validate() error {
+	if r.Name == "" {
+		return errors.New("name is required")
+	}
+	return nil
+}
+
+func TestOptionalJSONSecurityBoundaries(t *testing.T) {
+	eng := Default()
+
+	t.Run("io.EOF maps to ErrEmptyBody for JSON and preserves defaults for OptionalJSON", func(t *testing.T) {
+		ctxEOF := newMockCtx()
+		ctxEOF.bindJSONFn = func(any) error { return io.EOF }
+
+		var req JSON[orderedReq]
+		err := req.Extract(ctxEOF, eng)
+		if !errors.Is(err, ErrEmptyBody) {
+			t.Fatalf("expected ErrEmptyBody for JSON on io.EOF, got %v", err)
+		}
+		var ext *ExtractError
+		if !errors.As(err, &ext) || ext.HTTPStatus() != http.StatusBadRequest || ext.Source != "json" {
+			t.Fatalf("expected 400 json ExtractError, got %#v", err)
+		}
+
+		var opt OptionalJSON[orderedReq]
+		if err := opt.Extract(ctxEOF, eng); err != nil {
+			t.Fatalf("expected OptionalJSON to allow io.EOF, got %v", err)
+		}
+		if opt.Data.Name != "default-name" || opt.Data.Count != 10 {
+			t.Fatalf("expected defaults preserved on OptionalJSON io.EOF, got %+v", opt.Data)
+		}
+	})
+
+	t.Run("OptionalJSON empty body does not bypass Validate", func(t *testing.T) {
+		for _, emptyErr := range []error{ErrEmptyBody, io.EOF} {
+			ctx := newMockCtx()
+			ctx.bindJSONFn = func(any) error { return emptyErr }
+
+			var opt OptionalJSON[requiredNameOptReq]
+			err := opt.Extract(ctx, eng)
+			if err == nil {
+				t.Fatalf("expected Validate() error on empty body (%v), got nil", emptyErr)
+			}
+			var ext *ExtractError
+			if !errors.As(err, &ext) || ext.HTTPStatus() != http.StatusBadRequest || ext.Source != "json" {
+				t.Fatalf("expected 400 json ExtractError, got %#v", err)
+			}
+		}
+	})
+
+	t.Run("OptionalJSON malformed JSON fails with 400 instead of falling back to defaults", func(t *testing.T) {
+		ctx := newMockCtx()
+		ctx.bindJSONFn = func(dst any) error {
+			return json.Unmarshal([]byte(`{bad`), dst)
+		}
+
+		var opt OptionalJSON[orderedReq]
+		err := opt.Extract(ctx, eng)
+		if err == nil {
+			t.Fatal("expected syntax error on malformed JSON, got nil")
+		}
+		var ext *ExtractError
+		if !errors.As(err, &ext) || ext.HTTPStatus() != http.StatusBadRequest || ext.Source != "json" {
+			t.Fatalf("expected 400 json ExtractError, got %#v", err)
 		}
 	})
 }

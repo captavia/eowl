@@ -3,11 +3,15 @@ package eowlhertz
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
 	"io"
 	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -211,4 +215,194 @@ func TestHertzPrecheckPanic(t *testing.T) {
 			return 0, nil
 		})
 	})
+}
+
+func TestHertzAbortStopsDownstreamHandlers(t *testing.T) {
+	eng := eowl.New(eowl.WithAuthFunc(func(ctx eowl.Context) (any, error) {
+		auth := ctx.Header("Authorization")
+		if !strings.HasPrefix(auth, "Bearer ") || len(auth) <= len("Bearer ") {
+			return nil, eowl.ErrUnauthorized
+		}
+		return testkit.UserClaims{UserID: strings.TrimPrefix(auth, "Bearer ")}, nil
+	}))
+
+	var downstreamCalls atomic.Int32
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/chain",
+		Wrap2(eng, func(ctx context.Context, c *app.RequestContext, a *eowl.Auth[testkit.UserClaims], j *eowl.JSON[testkit.CreateItemJSON]) (string, error) {
+			switch j.Data.Name {
+			case "fail":
+				return "", eowl.NewStatusError(http.StatusConflict, errors.New("conflict"))
+			case "redir":
+				return "", fmt.Errorf("redirect: %w", eowl.Redirect("/login"))
+			default:
+				return a.Data.UserID, nil
+			}
+		}),
+		func(ctx context.Context, c *app.RequestContext) {
+			downstreamCalls.Add(1)
+		},
+	)
+
+	doPost := func(auth, body string) *ut.ResponseRecorder {
+		headers := []ut.Header{{Key: "Content-Type", Value: "application/json"}}
+		if auth != "" {
+			headers = append(headers, ut.Header{Key: "Authorization", Value: auth})
+		}
+		b := []byte(body)
+		return ut.PerformRequest(r, http.MethodPost, "/chain", &ut.Body{Body: bytes.NewReader(b), Len: len(b)}, headers...)
+	}
+
+	if resp := doPost("", `{"name":"ok"}`).Result(); resp.StatusCode() != http.StatusUnauthorized || downstreamCalls.Load() != 0 {
+		t.Fatalf("auth fail: expected 401 and downstreamCalls=0, got code=%d calls=%d", resp.StatusCode(), downstreamCalls.Load())
+	}
+	if resp := doPost("Bearer u1", `{"name":""}`).Result(); resp.StatusCode() != http.StatusBadRequest || downstreamCalls.Load() != 0 {
+		t.Fatalf("validation fail: expected 400 and downstreamCalls=0, got code=%d calls=%d", resp.StatusCode(), downstreamCalls.Load())
+	}
+	if resp := doPost("Bearer u1", `{"name":"fail"}`).Result(); resp.StatusCode() != http.StatusConflict || downstreamCalls.Load() != 0 {
+		t.Fatalf("business error: expected 409 and downstreamCalls=0, got code=%d calls=%d", resp.StatusCode(), downstreamCalls.Load())
+	}
+	if resp := doPost("Bearer u1", `{"name":"redir"}`).Result(); resp.StatusCode() != http.StatusFound || string(resp.Header.Peek("Location")) != "/login" || downstreamCalls.Load() != 0 {
+		t.Fatalf("custom response error: expected 302 /login and downstreamCalls=0, got code=%d loc=%q calls=%d", resp.StatusCode(), resp.Header.Peek("Location"), downstreamCalls.Load())
+	}
+
+	if resp := doPost("Bearer u1", `{"name":"ok"}`).Result(); resp.StatusCode() != http.StatusOK || downstreamCalls.Load() != 1 {
+		t.Fatalf("success path: expected 200 and downstreamCalls=1, got code=%d calls=%d", resp.StatusCode(), downstreamCalls.Load())
+	}
+}
+
+func TestHertzNonStringAuthKeyContextIsolation(t *testing.T) {
+	var calls atomic.Int32
+	eng := eowl.New(
+		eowl.WithAuthKey(testkit.ContextKey{}),
+		eowl.WithAuthFunc(func(ctx eowl.Context) (any, error) {
+			calls.Add(1)
+			auth := ctx.Header("Authorization")
+			if !strings.HasPrefix(auth, "Bearer ") || len(auth) <= len("Bearer ") {
+				return nil, eowl.ErrUnauthorized
+			}
+			return testkit.UserClaims{UserID: strings.TrimPrefix(auth, "Bearer ")}, nil
+		}),
+	)
+
+	r := route.NewEngine(config.NewOptions(nil))
+	r.GET("/auth", Wrap2(eng, func(ctx context.Context, c *app.RequestContext, a1, a2 *eowl.Auth[testkit.UserClaims]) (string, error) {
+		v, _ := ctx.Value(testkit.ContextKey{}).(testkit.UserClaims)
+		if v != a1.Data {
+			return "", errors.New("missing non-string auth key in handler context.Context")
+		}
+		return a1.Data.UserID + ":" + a2.Data.UserID, nil
+	}))
+
+	recOK := ut.PerformRequest(r, http.MethodGet, "/auth", nil, ut.Header{Key: "Authorization", Value: "Bearer u-ctx"})
+	respOK := recOK.Result()
+	if respOK.StatusCode() != http.StatusOK || calls.Load() != 1 {
+		t.Fatalf("expected 200 and authCalls=1, got code=%d calls=%d body=%s", respOK.StatusCode(), calls.Load(), respOK.Body())
+	}
+
+	recUnauth := ut.PerformRequest(r, http.MethodGet, "/auth", nil)
+	respUnauth := recUnauth.Result()
+	if respUnauth.StatusCode() != http.StatusUnauthorized || calls.Load() != 2 {
+		t.Fatalf("expected 401 without token and authCalls=2, got code=%d calls=%d", respUnauth.StatusCode(), calls.Load())
+	}
+}
+
+func TestHertzConcurrentPoolIsolation(t *testing.T) {
+	eng := eowl.New(eowl.WithAuthFunc(func(ctx eowl.Context) (any, error) {
+		auth := ctx.Header("Authorization")
+		if !strings.HasPrefix(auth, "Bearer ") || len(auth) <= len("Bearer ") {
+			return nil, eowl.ErrUnauthorized
+		}
+		tok := strings.TrimPrefix(auth, "Bearer ")
+		if tok == "forbidden" {
+			return nil, eowl.NewStatusError(http.StatusForbidden, errors.New("forbidden"))
+		}
+		return testkit.UserClaims{UserID: tok}, nil
+	}))
+
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/secure/:id", Wrap5(eng, func(
+		ctx context.Context,
+		c *app.RequestContext,
+		p *eowl.Path[testkit.ItemPath],
+		q *eowl.Query[testkit.SearchQuery],
+		h *eowl.Header[testkit.TraceHeader],
+		j *eowl.JSON[testkit.CreateItemJSON],
+		a *eowl.Auth[testkit.UserClaims],
+	) (map[string]any, error) {
+		return map[string]any{
+			"id":      p.Data.ID,
+			"page":    q.Data.Page,
+			"req_id":  h.Data.RequestID,
+			"name":    j.Data.Name,
+			"user_id": a.Data.UserID,
+		}, nil
+	}))
+
+	const workers = 24
+	const iters = 25
+	var wg sync.WaitGroup
+	errCh := make(chan string, workers*iters)
+
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func(gid int) {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				wantID := fmt.Sprintf("id-%d-%d", gid, i)
+				wantReqID := "rid-" + wantID
+				wantName := fmt.Sprintf("item-%d-%d", gid, i)
+				wantUser := fmt.Sprintf("u-%d-%d", gid, i)
+				body := fmt.Sprintf(`{"name":%q,"count":%d}`, wantName, i+1)
+
+				var authHdr string
+				wantCode := http.StatusOK
+				switch i % 6 {
+				case 0:
+					wantCode = http.StatusUnauthorized
+				case 1:
+					authHdr = "Bearer forbidden"
+					wantCode = http.StatusForbidden
+				case 2:
+					authHdr = "Bearer " + wantUser
+					body = `{bad`
+					wantCode = http.StatusBadRequest
+				default:
+					authHdr = "Bearer " + wantUser
+				}
+
+				headers := []ut.Header{
+					{Key: "Content-Type", Value: "application/json"},
+					{Key: "X-Request-Id", Value: wantReqID},
+				}
+				if authHdr != "" {
+					headers = append(headers, ut.Header{Key: "Authorization", Value: authHdr})
+				}
+				b := []byte(body)
+				rec := ut.PerformRequest(r, http.MethodPost, "/secure/"+wantID+"?page=2", &ut.Body{Body: bytes.NewReader(b), Len: len(b)}, headers...)
+				resp := rec.Result()
+
+				if resp.StatusCode() != wantCode {
+					errCh <- fmt.Sprintf("g=%d i=%d: expected %d, got %d body=%s", gid, i, wantCode, resp.StatusCode(), resp.Body())
+					continue
+				}
+				if wantCode == http.StatusOK {
+					var out map[string]any
+					if err := json.Unmarshal(resp.Body(), &out); err != nil {
+						errCh <- fmt.Sprintf("g=%d i=%d: decode failed: %v", gid, i, err)
+						continue
+					}
+					if out["id"] != wantID || out["req_id"] != wantReqID || out["name"] != wantName || out["user_id"] != wantUser {
+						errCh <- fmt.Sprintf("g=%d i=%d: cross-talk got=%v wantID=%s wantReqID=%s wantName=%s wantUser=%s", gid, i, out, wantID, wantReqID, wantName, wantUser)
+					}
+				}
+			}
+		}(g)
+	}
+
+	wg.Wait()
+	close(errCh)
+	for msg := range errCh {
+		t.Fatal(msg)
+	}
 }
