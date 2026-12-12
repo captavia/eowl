@@ -11,7 +11,7 @@
 ## Install
 
 ```bash
-# Core + standard library net/http adapter (Go 1.22+)
+# Core + standard library net/http adapter (Go 1.25+)
 go get github.com/captavia/eowl
 
 # Framework adapters (isolated modules, pick what you use)
@@ -89,7 +89,7 @@ func main() {
 All adapters preserve the underlying framework's native context as the first handler argument:
 
 ```go
-// net/http (Go 1.22+)
+// net/http
 mux.HandleFunc("GET /users/{id}", eowlhttp.Wrap2(eng, func(
 	w http.ResponseWriter, r *http.Request, p *eowl.Path[UserPath], q *eowl.Query[UserQuery],
 ) (UserResp, error) {
