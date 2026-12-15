@@ -6,7 +6,6 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
-	"sync"
 
 	"github.com/captavia/eowl"
 )
@@ -76,11 +75,10 @@ func Wrap0[Res any](
 	cfg := buildConfig(opts)
 	maxMem := resolveMaxMemory(eng)
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := acquireStdCtx(w, r, cfg, maxMem)
+		ctx := &stdCtx{w: w, r: r, cfg: cfg, maxMemory: maxMem}
 		_ = eowl.Run0(eng, ctx, ctx, func(sc *stdCtx) (Res, error) {
 			return h(sc.w, sc.r)
 		})
-		releaseStdCtx(ctx)
 	}
 }
 
@@ -94,11 +92,10 @@ func Wrap1[T1 any, PT1 eowl.ExtractorPtr[T1], Res any](
 	maxMem := resolveMaxMemory(eng)
 	eowl.Check[T1, PT1](eng)
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := acquireStdCtx(w, r, cfg, maxMem)
+		ctx := &stdCtx{w: w, r: r, cfg: cfg, maxMemory: maxMem}
 		_ = eowl.Run1(eng, ctx, ctx, func(sc *stdCtx, t1 PT1) (Res, error) {
 			return h(sc.w, sc.r, t1)
 		})
-		releaseStdCtx(ctx)
 	}
 }
 
@@ -113,11 +110,10 @@ func Wrap2[T1, T2 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[T2], Res
 	eowl.Check[T1, PT1](eng)
 	eowl.Check[T2, PT2](eng)
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := acquireStdCtx(w, r, cfg, maxMem)
+		ctx := &stdCtx{w: w, r: r, cfg: cfg, maxMemory: maxMem}
 		_ = eowl.Run2(eng, ctx, ctx, func(sc *stdCtx, t1 PT1, t2 PT2) (Res, error) {
 			return h(sc.w, sc.r, t1, t2)
 		})
-		releaseStdCtx(ctx)
 	}
 }
 
@@ -133,11 +129,10 @@ func Wrap3[T1, T2, T3 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[T2],
 	eowl.Check[T2, PT2](eng)
 	eowl.Check[T3, PT3](eng)
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := acquireStdCtx(w, r, cfg, maxMem)
+		ctx := &stdCtx{w: w, r: r, cfg: cfg, maxMemory: maxMem}
 		_ = eowl.Run3(eng, ctx, ctx, func(sc *stdCtx, t1 PT1, t2 PT2, t3 PT3) (Res, error) {
 			return h(sc.w, sc.r, t1, t2, t3)
 		})
-		releaseStdCtx(ctx)
 	}
 }
 
@@ -154,11 +149,10 @@ func Wrap4[T1, T2, T3, T4 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[
 	eowl.Check[T3, PT3](eng)
 	eowl.Check[T4, PT4](eng)
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := acquireStdCtx(w, r, cfg, maxMem)
+		ctx := &stdCtx{w: w, r: r, cfg: cfg, maxMemory: maxMem}
 		_ = eowl.Run4(eng, ctx, ctx, func(sc *stdCtx, t1 PT1, t2 PT2, t3 PT3, t4 PT4) (Res, error) {
 			return h(sc.w, sc.r, t1, t2, t3, t4)
 		})
-		releaseStdCtx(ctx)
 	}
 }
 
@@ -176,11 +170,10 @@ func Wrap5[T1, T2, T3, T4, T5 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.Extractor
 	eowl.Check[T4, PT4](eng)
 	eowl.Check[T5, PT5](eng)
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := acquireStdCtx(w, r, cfg, maxMem)
+		ctx := &stdCtx{w: w, r: r, cfg: cfg, maxMemory: maxMem}
 		_ = eowl.Run5(eng, ctx, ctx, func(sc *stdCtx, t1 PT1, t2 PT2, t3 PT3, t4 PT4, t5 PT5) (Res, error) {
 			return h(sc.w, sc.r, t1, t2, t3, t4, t5)
 		})
-		releaseStdCtx(ctx)
 	}
 }
 
@@ -199,31 +192,6 @@ type stdCtx struct {
 	queryCached url.Values
 	kv          map[any]any
 	wroteHeader bool
-}
-
-var stdCtxPool = sync.Pool{
-	New: func() any { return new(stdCtx) },
-}
-
-func acquireStdCtx(w http.ResponseWriter, r *http.Request, cfg config, maxMemory int64) *stdCtx {
-	c := stdCtxPool.Get().(*stdCtx)
-	c.w = w
-	c.r = r
-	c.cfg = cfg
-	c.maxMemory = maxMemory
-	c.queryCached = nil
-	c.kv = nil
-	c.wroteHeader = false
-	return c
-}
-
-func releaseStdCtx(c *stdCtx) {
-	c.w = nil
-	c.r = nil
-	c.cfg = config{}
-	c.queryCached = nil
-	c.kv = nil
-	stdCtxPool.Put(c)
 }
 
 func (c *stdCtx) BindPath(dst any) error {

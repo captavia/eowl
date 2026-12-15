@@ -3,7 +3,6 @@ package eowlecho
 import (
 	"context"
 	"net/http"
-	"sync"
 
 	"github.com/labstack/echo/v4"
 
@@ -27,10 +26,7 @@ func Wrap0[Res any](
 	h func(c echo.Context) (Res, error),
 ) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		ec := acquireEchoCtx(c)
-		err := eowl.Run0(eng, ec, c, h)
-		releaseEchoCtx(ec)
-		return err
+		return eowl.Run0(eng, &echoCtx{c: c}, c, h)
 	}
 }
 
@@ -41,10 +37,7 @@ func Wrap1[T1 any, PT1 eowl.ExtractorPtr[T1], Res any](
 ) echo.HandlerFunc {
 	eowl.Check[T1, PT1](eng)
 	return func(c echo.Context) error {
-		ec := acquireEchoCtx(c)
-		err := eowl.Run1(eng, ec, c, h)
-		releaseEchoCtx(ec)
-		return err
+		return eowl.Run1(eng, &echoCtx{c: c}, c, h)
 	}
 }
 
@@ -56,10 +49,7 @@ func Wrap2[T1, T2 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[T2], Res
 	eowl.Check[T1, PT1](eng)
 	eowl.Check[T2, PT2](eng)
 	return func(c echo.Context) error {
-		ec := acquireEchoCtx(c)
-		err := eowl.Run2(eng, ec, c, h)
-		releaseEchoCtx(ec)
-		return err
+		return eowl.Run2(eng, &echoCtx{c: c}, c, h)
 	}
 }
 
@@ -72,10 +62,7 @@ func Wrap3[T1, T2, T3 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[T2],
 	eowl.Check[T2, PT2](eng)
 	eowl.Check[T3, PT3](eng)
 	return func(c echo.Context) error {
-		ec := acquireEchoCtx(c)
-		err := eowl.Run3(eng, ec, c, h)
-		releaseEchoCtx(ec)
-		return err
+		return eowl.Run3(eng, &echoCtx{c: c}, c, h)
 	}
 }
 
@@ -89,10 +76,7 @@ func Wrap4[T1, T2, T3, T4 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[
 	eowl.Check[T3, PT3](eng)
 	eowl.Check[T4, PT4](eng)
 	return func(c echo.Context) error {
-		ec := acquireEchoCtx(c)
-		err := eowl.Run4(eng, ec, c, h)
-		releaseEchoCtx(ec)
-		return err
+		return eowl.Run4(eng, &echoCtx{c: c}, c, h)
 	}
 }
 
@@ -107,30 +91,12 @@ func Wrap5[T1, T2, T3, T4, T5 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.Extractor
 	eowl.Check[T4, PT4](eng)
 	eowl.Check[T5, PT5](eng)
 	return func(c echo.Context) error {
-		ec := acquireEchoCtx(c)
-		err := eowl.Run5(eng, ec, c, h)
-		releaseEchoCtx(ec)
-		return err
+		return eowl.Run5(eng, &echoCtx{c: c}, c, h)
 	}
 }
 
 type echoCtx struct {
 	c echo.Context
-}
-
-var echoCtxPool = sync.Pool{
-	New: func() any { return new(echoCtx) },
-}
-
-func acquireEchoCtx(c echo.Context) *echoCtx {
-	ec := echoCtxPool.Get().(*echoCtx)
-	ec.c = c
-	return ec
-}
-
-func releaseEchoCtx(ec *echoCtx) {
-	ec.c = nil
-	echoCtxPool.Put(ec)
 }
 
 func (e *echoCtx) validateIfConfigured(dst any) error {

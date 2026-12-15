@@ -3,7 +3,6 @@ package eowlhertz
 import (
 	"context"
 	"net/http"
-	"sync"
 
 	"github.com/cloudwego/hertz/pkg/app"
 
@@ -27,11 +26,10 @@ func Wrap0[Res any](
 	h func(ctx context.Context, c *app.RequestContext) (Res, error),
 ) app.HandlerFunc {
 	return func(ctx context.Context, rc *app.RequestContext) {
-		hc := acquireHertzCtx(ctx, rc)
+		hc := &hertzCtx{ctx: ctx, rc: rc}
 		_ = eowl.Run0(eng, hc, hc, func(w *hertzCtx) (Res, error) {
 			return h(w.ctx, w.rc)
 		})
-		releaseHertzCtx(hc)
 	}
 }
 
@@ -42,11 +40,10 @@ func Wrap1[T1 any, PT1 eowl.ExtractorPtr[T1], Res any](
 ) app.HandlerFunc {
 	eowl.Check[T1, PT1](eng)
 	return func(ctx context.Context, rc *app.RequestContext) {
-		hc := acquireHertzCtx(ctx, rc)
+		hc := &hertzCtx{ctx: ctx, rc: rc}
 		_ = eowl.Run1(eng, hc, hc, func(w *hertzCtx, t1 PT1) (Res, error) {
 			return h(w.ctx, w.rc, t1)
 		})
-		releaseHertzCtx(hc)
 	}
 }
 
@@ -58,11 +55,10 @@ func Wrap2[T1, T2 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[T2], Res
 	eowl.Check[T1, PT1](eng)
 	eowl.Check[T2, PT2](eng)
 	return func(ctx context.Context, rc *app.RequestContext) {
-		hc := acquireHertzCtx(ctx, rc)
+		hc := &hertzCtx{ctx: ctx, rc: rc}
 		_ = eowl.Run2(eng, hc, hc, func(w *hertzCtx, t1 PT1, t2 PT2) (Res, error) {
 			return h(w.ctx, w.rc, t1, t2)
 		})
-		releaseHertzCtx(hc)
 	}
 }
 
@@ -75,11 +71,10 @@ func Wrap3[T1, T2, T3 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[T2],
 	eowl.Check[T2, PT2](eng)
 	eowl.Check[T3, PT3](eng)
 	return func(ctx context.Context, rc *app.RequestContext) {
-		hc := acquireHertzCtx(ctx, rc)
+		hc := &hertzCtx{ctx: ctx, rc: rc}
 		_ = eowl.Run3(eng, hc, hc, func(w *hertzCtx, t1 PT1, t2 PT2, t3 PT3) (Res, error) {
 			return h(w.ctx, w.rc, t1, t2, t3)
 		})
-		releaseHertzCtx(hc)
 	}
 }
 
@@ -93,11 +88,10 @@ func Wrap4[T1, T2, T3, T4 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.ExtractorPtr[
 	eowl.Check[T3, PT3](eng)
 	eowl.Check[T4, PT4](eng)
 	return func(ctx context.Context, rc *app.RequestContext) {
-		hc := acquireHertzCtx(ctx, rc)
+		hc := &hertzCtx{ctx: ctx, rc: rc}
 		_ = eowl.Run4(eng, hc, hc, func(w *hertzCtx, t1 PT1, t2 PT2, t3 PT3, t4 PT4) (Res, error) {
 			return h(w.ctx, w.rc, t1, t2, t3, t4)
 		})
-		releaseHertzCtx(hc)
 	}
 }
 
@@ -112,34 +106,16 @@ func Wrap5[T1, T2, T3, T4, T5 any, PT1 eowl.ExtractorPtr[T1], PT2 eowl.Extractor
 	eowl.Check[T4, PT4](eng)
 	eowl.Check[T5, PT5](eng)
 	return func(ctx context.Context, rc *app.RequestContext) {
-		hc := acquireHertzCtx(ctx, rc)
+		hc := &hertzCtx{ctx: ctx, rc: rc}
 		_ = eowl.Run5(eng, hc, hc, func(w *hertzCtx, t1 PT1, t2 PT2, t3 PT3, t4 PT4, t5 PT5) (Res, error) {
 			return h(w.ctx, w.rc, t1, t2, t3, t4, t5)
 		})
-		releaseHertzCtx(hc)
 	}
 }
 
 type hertzCtx struct {
 	ctx context.Context
 	rc  *app.RequestContext
-}
-
-var hertzCtxPool = sync.Pool{
-	New: func() any { return new(hertzCtx) },
-}
-
-func acquireHertzCtx(ctx context.Context, rc *app.RequestContext) *hertzCtx {
-	hc := hertzCtxPool.Get().(*hertzCtx)
-	hc.ctx = ctx
-	hc.rc = rc
-	return hc
-}
-
-func releaseHertzCtx(hc *hertzCtx) {
-	hc.ctx = nil
-	hc.rc = nil
-	hertzCtxPool.Put(hc)
 }
 
 func (h *hertzCtx) BindPath(dst any) error {
